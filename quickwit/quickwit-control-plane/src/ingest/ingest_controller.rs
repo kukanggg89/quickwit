@@ -1092,8 +1092,13 @@ impl IngestController {
         }
         // Attempting to close shards past min_shards should not be possible (the previous step
         // should guarantee this).
-        let new_num_open_shards = shard_stats.num_open_shards.saturating_sub(num_shards_to_close);
-        assert!(new_num_open_shards >= min_shards.get(), "scaling down below min_shards");
+        let new_num_open_shards = shard_stats
+            .num_open_shards
+            .saturating_sub(num_shards_to_close);
+        assert!(
+            new_num_open_shards >= min_shards.get(),
+            "scaling down below min_shards"
+        );
         if !self
             .scaling_permits
             .acquire(&source_uid, ScalingMode::Down(num_shards_to_close))
