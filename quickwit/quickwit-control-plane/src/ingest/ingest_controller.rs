@@ -79,6 +79,8 @@ const CLOSE_SHARDS_UPON_REBALANCE_DELAY: Duration = if cfg!(test) {
 
 const FIRE_AND_FORGET_TIMEOUT: Duration = Duration::from_secs(3);
 
+const MIN_SHARDS_FLOOR: NonZeroUsize = NonZeroUsize::new(3).unwrap();
+
 /// Spawns a new task to execute the given future,
 /// and stops polling it/drops it after a timeout.
 ///
@@ -523,7 +525,13 @@ impl IngestController {
         // The index may have been deleted since the ingester sent this update.
         let Some(min_shards) = model
             .index_metadata(&local_shards_update.source_uid.index_uid)
-            .map(|index_metadata| index_metadata.index_config.ingest_settings.min_shards)
+            .map(|index_metadata| {
+                index_metadata
+                    .index_config
+                    .ingest_settings
+                    .min_shards
+                    .max(MIN_SHARDS_FLOOR)
+            })
         else {
             warn!(
                 index_uid=%local_shards_update.source_uid.index_uid,
@@ -612,6 +620,7 @@ impl IngestController {
                     .index_config
                     .ingest_settings
                     .min_shards
+                    .max(MIN_SHARDS_FLOOR)
                     .get();
                 let source_uid = SourceUid {
                     index_uid,
