@@ -160,14 +160,19 @@ impl IngestRouter {
         ingester_pool: &IngesterPool,
     ) -> DebouncedGetOrCreateOpenShardsRequest {
         let mut debounced_request = DebouncedGetOrCreateOpenShardsRequest::default();
-        // `unavailable_ingesters` is populated by the calls to `has_any_routing_candidate` below as
-        // we look for nodes with open shards to route the subrequests to. They are then
-        // reported to the control plane so it can create shards on other nodes.
+        // `unavailable_ingesters` is populated below as we look for nodes with open shards to route
+        // the subrequests to. They are then reported to the control plane so it can create shards
+        // on other nodes.
         let unavailable_ingesters: &mut HashSet<NodeId> = &mut workbench.unavailable_ingesters;
 
         let mut state_guard = self.state.lock().await;
 
         for subrequest in pending_subrequests(&workbench.subworkbenches) {
+            unavailable_ingesters.extend(state_guard.routing_table.unavailable_ingesters(
+                &subrequest.index_id,
+                &subrequest.source_id,
+                ingester_pool,
+            ));
             if !state_guard.routing_table.has_any_routing_candidate(
                 &subrequest.index_id,
                 &subrequest.source_id,
@@ -774,7 +779,7 @@ mod tests {
         {
             // Fresh workbench: ingester-0 is in pool, in table, and NOT unavailable.
             // has_any_routing_candidate returns true for index-0 → only index-1 triggers request.
-            let mut workbench = IngestWorkbench::new(ingest_subrequests, 3);
+            let mut workbench = IngestWorkbench::new(ingest_subrequests.clone(), 3);
             let (get_or_create_open_shard_request_opt, _rendezvous) = router
                 .make_get_or_create_open_shard_request(&mut workbench, &ingester_pool)
                 .await
@@ -790,6 +795,30 @@ mod tests {
                 get_or_create_open_shard_request
                     .unavailable_ingesters
                     .is_empty()
+            );
+        }
+        {
+            let mut state_guard = router.state.lock().await;
+            state_guard.routing_table.apply_capacity_update(
+                NodeId::from_str("test-ingester-0"),
+                GenerationId::from(1u64),
+                IndexUid::for_test("test-index-0", 0),
+                "test-source".into(),
+                0,
+                1,
+            );
+        }
+        {
+            let mut workbench = IngestWorkbench::new(ingest_subrequests, 3);
+            let (get_or_create_open_shard_request_opt, _rendezvous) = router
+                .make_get_or_create_open_shard_request(&mut workbench, &ingester_pool)
+                .await
+                .take();
+            let get_or_create_open_shard_request = get_or_create_open_shard_request_opt.unwrap();
+            assert_eq!(get_or_create_open_shard_request.subrequests.len(), 2);
+            assert_eq!(
+                get_or_create_open_shard_request.unavailable_ingesters,
+                ["test-ingester-0"]
             );
         }
     }
